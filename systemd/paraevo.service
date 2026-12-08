@@ -1,0 +1,45 @@
+[Unit]
+Description=Paradox EVO MQTT daemon (PRT3 to MQTT bridge)
+Documentation=file:///usr/share/doc/paraevo/README.md.gz
+Wants=network-online.target
+After=network-online.target
+
+# Keep retrying forever (e.g. PRT3 not plugged in yet, broker not up).
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+User=paraevo
+Group=paraevo
+SupplementaryGroups=dialout
+ExecStart=/usr/lib/paraevo/start_daemon.py /etc/paraevo/paraevo.yaml
+Restart=always
+RestartSec=10
+TimeoutStopSec=20
+SyslogIdentifier=paraevo
+
+# Hardening. The daemon only needs the serial port and outgoing TCP to the broker.
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+DevicePolicy=closed
+DeviceAllow=char-ttyUSB rw
+DeviceAllow=char-ttyACM rw
+SystemCallArchitectures=native
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

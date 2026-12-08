@@ -1,0 +1,46 @@
+# Paradox EVO MQTT daemon configuration (used by paraevo.service).
+#
+# After editing:  sudo systemctl restart paraevo
+# Check result:   sudo /usr/lib/paraevo/start_daemon.py --dry-run
+#                 journalctl -u paraevo -f
+#
+# This file may hold the MQTT password and the panel user code, so keep it
+# readable only by root and the "paraevo" group (mode 0640).
+
+# Mandatory: the path to the USB serial device where PRT3 is attached.
+# Use the stable /dev/serial/by-id/ name: ls -l /dev/serial/by-id/
+device: /dev/serial/by-id/usb-PARADOX_PARADOX_APR-PRT3_XXXXXXXX-if00-port0
+
+# Not mandatory: turn on verbose output (goes to the systemd journal).
+verbose: false
+
+# Not mandatory: how often (seconds, >= 60) to request area status while the panel is idle.
+status_period: 60
+
+# MQTT server options. "server" is mandatory, other options are not.
+mqtt:
+  server: 127.0.0.1
+  port: 1883
+  # topic: darauble/paraevo
+  # login: theuser
+  # password: thepassword
+  retain: true
+
+# Not mandatory: user code to interact with the panel. Strictly required only for Disarm action.
+# user_code: "123456"
+
+# Areas and their corresponding zones. At least one area is required.
+areas:
+  - num: 1
+    zones:
+      - 1
+      - 2
+      - 3
+      - 4
+
+# Ignored when run by systemd (output goes to the journal, the process stays in the foreground):
+# daemon: false
+# log_file: /var/log/paraevo.log
+
+# Not mandatory: use a different daemon binary than /usr/bin/paraevo.
+# binary_path: /usr/bin/paraevo

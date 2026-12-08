@@ -126,8 +126,14 @@ Subscriptions and state publishing happen in `onConnected` (registered with `MQT
 - Ensure user is in `dialout` group for serial access
 - PRT3 requires specific baud rate and ASCII mode configuration
 
+### Debian Packages and systemd
+- `./build-deb.sh [arm64|armhf|amd64 ...]` builds `.deb` files into `dist/` with `docker/Dockerfile.deb` (Debian Trixie, cross compiling via `dpkg-buildpackage -a<arch>`). Default: arm64 and amd64.
+- Packaging is in `debian/` (debhelper 13, native format); the version comes from `debian/changelog`.
+- `make install` (honors `DESTDIR`) installs the binary, `start_daemon.py`, the config template `systemd/paraevo.yaml` to `/etc/paraevo/`, `systemd/paraevo.service` and `systemd/paraevo.sysusers`.
+- The service runs `start_daemon.py`, which `exec`s the daemon in the foreground (ignores `daemon`/`log_file` when `INVOCATION_ID` is set).
+
 ### Version Management
-Version is defined in main.c (`V_MAJOR`, `V_MINOR`) and should be updated for releases.
+Version is defined in main.c (`V_MAJOR`, `V_MINOR`) and should be updated for releases, together with a new `debian/changelog` entry.
 
 ### Docker Development Workflow
 1. Uncomment image build line in `docker-buildenv.sh`

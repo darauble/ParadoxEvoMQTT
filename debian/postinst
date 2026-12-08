@@ -1,0 +1,15 @@
+#!/bin/sh
+set -e
+
+if [ "$1" = "configure" ]; then
+    # Create the "paraevo" system user and add it to "dialout".
+    systemd-sysusers /usr/lib/sysusers.d/paraevo.conf
+
+    # The config may contain the MQTT password and the panel user code.
+    chgrp paraevo /etc/paraevo/paraevo.yaml
+    chmod 0640 /etc/paraevo/paraevo.yaml
+fi
+
+#DEBHELPER#
+
+exit 0

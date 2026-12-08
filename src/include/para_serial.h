@@ -31,6 +31,13 @@
 #define PARA_SERIAL_INPUT_LEN 32 // Should be actually enough of 22, but just in case
 #define PARA_SERIAL_EOL 0x0D
 
+// Consecutive empty reads on a readable device before it is considered lost.
+#define PARA_SERIAL_MAX_EMPTY_READS 100
+
+// Serial thread exit values (pthread_join result).
+#define PARA_SERIAL_EXIT_OK ((void *) 0)
+#define PARA_SERIAL_EXIT_FAILURE ((void *) 1)
+
 pthread_t start_para_serial(char*, void *);
 
 #endif /* PARA_SERIAL_H */

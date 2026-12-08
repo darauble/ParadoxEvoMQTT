@@ -1,0 +1,39 @@
+# Builds the paraevo .deb for a target architecture on Debian Trixie,
+# cross compiling when the target differs from the build machine.
+#
+#   docker build -f docker/Dockerfile.deb --build-arg HOST_ARCH=arm64 -t paraevo-deb:arm64 .
+#
+# The packages end up in /out inside the image.
+#
+# HOST_ARCH: arm64 (Raspberry Pi OS 64-bit), armhf (32-bit, ARMv7+), amd64.
+# Use ./build-deb.sh to build several at once.
+ARG BASE=debian:trixie
+
+FROM ${BASE} AS build
+ARG HOST_ARCH=arm64
+
+RUN set -eux; \
+    BUILD_ARCH="$(dpkg --print-architecture)"; \
+    CROSS=""; \
+    if [ "$HOST_ARCH" != "$BUILD_ARCH" ]; then \
+        dpkg --add-architecture "$HOST_ARCH"; \
+        CROSS="crossbuild-essential-$HOST_ARCH"; \
+    fi; \
+    apt-get update; \
+    DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+        build-essential dpkg-dev debhelper $CROSS \
+        "libpaho-mqtt-dev:$HOST_ARCH" "libzmq3-dev:$HOST_ARCH"; \
+    rm -rf /var/lib/apt/lists/*
+
+WORKDIR /build/paraevo
+COPY Makefile Config LICENSE README.md start_daemon.py ./
+COPY src ./src
+COPY systemd ./systemd
+COPY debian ./debian
+
+RUN set -eux; \
+    DEB_BUILD_OPTIONS="noddebs nocheck" dpkg-buildpackage -a"$HOST_ARCH" -b -uc -us; \
+    mkdir /out; \
+    cp ../*.deb /out/; \
+    dpkg-deb --info /out/*.deb; \
+    dpkg-deb --contents /out/*.deb

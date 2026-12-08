@@ -38,9 +38,14 @@
  *       Add "arming" (or Exit Delay) status handling.
  * v0.8: Fixed a bug preventing of correct reporting of Armed state after Exit Delay.
  * v0.9: Added a safety switch, when unexpected G000N000A000 crashed the daemon.
+ * v0.11: Exit with an error when the PRT3 cannot be opened or is disconnected,
+ *        so a service manager (systemd) restarts the daemon.
  */
 #define V_MAJOR 0
-#define V_MINOR 10
+#define V_MINOR 11
+
+// For pthread_timedjoin_np()
+#define _GNU_SOURCE
 
 #include <stdio.h>
 #include <string.h>
@@ -49,6 +54,7 @@
 #include <sys/types.h>
 #include <pthread.h>
 #include <signal.h>
+#include <time.h>
 #include <zmq.h>
 #include <unistd.h>
 
@@ -78,6 +84,8 @@ void *killpublisher = NULL;
 void print_usage();
 static int create_daemon();
 static void s_catch_signals();
+static void s_ignore_signals();
+static void stop_threads(pthread_t *threads, int count);
 
 int main(int argc, char **argv)
 {
@@ -277,8 +285,12 @@ int main(int argc, char **argv)
 
     if (opt_daemon) {
         return_main = create_daemon();
-        
-        if (return_main < 0) {
+
+        if (return_main != 0) {
+            // 1: this is the parent, which exits successfully; < 0: error.
+            if (return_main > 0) {
+                return_main = 0;
+            }
             goto EXIT_MAIN;
         }
     }
@@ -290,7 +302,8 @@ int main(int argc, char **argv)
     int killrc = zmq_bind(killpublisher, EPT_KILL);
     
     if (killrc != 0) {
-        printf("PARAEVO: Failed to start kill publisher: %d\n", killrc);
+        log_error("PARAEVO: Failed to start kill publisher: %d\n", killrc);
+        return_main = -10;
         goto EXIT_MAIN;
     }
 
@@ -300,17 +313,30 @@ int main(int argc, char **argv)
     s_catch_signals();
 
     pthread_t pstid = start_para_serial(serialdevice, context);
+
+    if (!pstid) {
+        log_error("PARAEVO: Error opening the serial device or creating the SERIAL thread\n");
+        return_main = -11;
+        goto EXIT_MAIN;
+    }
+
     pthread_t pmgrtid = para_mgr_start(context);
     pthread_t mmgrid = mqtt_mgr_start(context);
 
-    if (pstid) {
-        pthread_join(pstid, NULL);
+    void *serial_status = PARA_SERIAL_EXIT_OK;
+    pthread_join(pstid, &serial_status);
+
+    pthread_t others[] = { pmgrtid, mmgrid };
+
+    if (serial_status != PARA_SERIAL_EXIT_OK) {
+        // The serial thread stopped on its own (device lost): stop the rest.
+        log_error("PARAEVO: SERIAL thread failed, shutting down\n");
+        return_main = -12;
+        stop_threads(others, 2);
     } else {
-        log_info("PARAEVO: Error creating the SERIAL thread\n");
-        goto EXIT_MAIN;
+        pthread_join(pmgrtid, NULL);
+        pthread_join(mmgrid, NULL);
     }
-    pthread_join(pmgrtid, NULL);
-    pthread_join(mmgrid, NULL);
 
 EXIT_MAIN:
     para_mgr_clean();
@@ -336,7 +362,7 @@ static int create_daemon()
     }
 
     if (pid > 0) {
-        return -3;
+        return 1;
     }
 
     if (setsid() < 0) {
@@ -354,6 +380,46 @@ static void s_signal_handler(int signal_value)
     zmq_msg_init_size (&message, 0);
     zmq_msg_send (&message, killpublisher, 0);
     zmq_msg_close (&message);
+}
+
+/*
+ * Sends KILL until all given threads have exited. A thread that subscribed to
+ * the kill endpoint late could miss a single message, hence the repetition.
+ */
+static void stop_threads(pthread_t *threads, int count)
+{
+    // The signal handler also sends on killpublisher; keep it out of the way.
+    s_ignore_signals();
+
+    int remaining = count;
+
+    while (remaining > 0) {
+        zmq_msg_t message;
+        zmq_msg_init_size(&message, 0);
+        zmq_msg_send(&message, killpublisher, 0);
+        zmq_msg_close(&message);
+
+        struct timespec deadline;
+        clock_gettime(CLOCK_REALTIME, &deadline);
+        deadline.tv_sec += 1;
+
+        for (int i = 0; i < count; i++) {
+            if (threads[i] && pthread_timedjoin_np(threads[i], NULL, &deadline) == 0) {
+                threads[i] = 0;
+                remaining--;
+            }
+        }
+    }
+}
+
+static void s_ignore_signals()
+{
+    struct sigaction action;
+    action.sa_handler = SIG_IGN;
+    action.sa_flags = 0;
+    sigemptyset(&action.sa_mask);
+    sigaction(SIGINT, &action, NULL);
+    sigaction(SIGTERM, &action, NULL);
 }
 
 static void s_catch_signals()

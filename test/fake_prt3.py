@@ -11,6 +11,8 @@ Side channels for the test runner:
   CTL_FIFO - write lines here to drive the panel:
                ZONE <n> O|C   open/close a zone (emits G001/G000 event)
                RAW <text>     send raw text (CR appended)
+               HANGUP         close the pty, as if the PRT3 was unplugged,
+                              and exit
 """
 import os
 import select
@@ -99,6 +101,11 @@ class Prt3:
             self.send(f"G{1 if st == 'O' else 0:03d}N{n:03d}A001")
         elif parts[0] == "RAW":
             self.send(line[4:])
+        elif parts[0] == "HANGUP":
+            log("ctl: HANGUP, closing the pty")
+            os.close(self.master)
+            os.close(self.slave)
+            sys.exit(0)
         log(f"ctl: {line}")
 
     def run(self):

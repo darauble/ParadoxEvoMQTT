@@ -1,0 +1,23 @@
+#!/usr/bin/make -f
+# Works natively and cross (dpkg-buildpackage -a arm64 / armhf / amd64).
+
+export DEB_BUILD_MAINT_OPTIONS = hardening=+all
+
+# Sets CC to the host-architecture compiler when cross building.
+include /usr/share/dpkg/buildtools.mk
+
+MAKE_ARGS = BUILD=RELEASE STRIP=true CC=$(CC)
+
+%:
+	dh $@
+
+override_dh_auto_build:
+	dh_auto_build -- $(MAKE_ARGS)
+
+override_dh_auto_install:
+	dh_auto_install -- $(MAKE_ARGS)
+
+# Installed but not enabled or started: the config needs editing first.
+# Once enabled, upgrades restart the service.
+override_dh_installsystemd:
+	dh_installsystemd --no-enable

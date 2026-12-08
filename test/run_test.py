@@ -12,6 +12,8 @@ Scenarios:
   1. normal startup
   2. broker goes down and comes back while the daemon runs
   3. daemon starts while the broker is down, broker comes up later
+  5. PRT3 disconnects while the daemon runs: daemon exits with an error
+  6. serial device missing at startup: daemon exits with an error
 
 Each scenario checks: daemon online, full area/zone state published,
 zone events, ARM_AWAY / ARM_HOME / DISARM commands and utility keys.
@@ -126,9 +128,9 @@ def start_fake():
         time.sleep(0.1)
 
 
-def start_daemon():
+def start_daemon(device="/tmp/prt3"):
     Procs.daemon = subprocess.Popen(
-        [DAEMON, "-v", "-d", "/tmp/prt3", "-a", "1", "-z", ",".join(map(str, ZONES)),
+        [DAEMON, "-v", "-d", device, "-a", "1", "-z", ",".join(map(str, ZONES)),
          "-u", USER_CODE, "--mqtt_server=127.0.0.1"],
     )
     say(f"daemon started (pid {Procs.daemon.pid})")
@@ -270,9 +272,36 @@ def main():
     check("4-shutdown", "daemon exits cleanly on SIGTERM",
           Procs.daemon.returncode == 0)
 
+    # Scenario 5: PRT3 disconnected while running
+    t5 = time.time()
+    start_daemon()
+    check("5-serial-lost", "daemon reports online",
+          obs.wait_for(f"{BASE}/daemon", "online", t5, 15))
+    say("unplugging the fake PRT3")
+    panel("HANGUP")
+    Procs.fake.wait(5)
+    try:
+        rc = Procs.daemon.wait(15)
+    except subprocess.TimeoutExpired:
+        rc = None
+    check("5-serial-lost", "daemon exits after PRT3 disconnect", rc is not None)
+    check("5-serial-lost", "exit status is an error", rc not in (None, 0))
+    stop_daemon()
+
+    # Scenario 6: device missing at startup
+    start_daemon(device="/tmp/no-such-prt3")
+    try:
+        rc = Procs.daemon.wait(15)
+    except subprocess.TimeoutExpired:
+        rc = None
+    check("6-no-device", "daemon exits when the device is missing", rc is not None)
+    check("6-no-device", "exit status is an error", rc not in (None, 0))
+    stop_daemon()
+
     obs.c.loop_stop()
     Procs.broker.kill()
-    Procs.fake.kill()
+    if Procs.fake.poll() is None:
+        Procs.fake.kill()
 
     say("SUMMARY")
     failed = [r for r in results if not r[2]]

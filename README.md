@@ -4,6 +4,11 @@ This is a Linux daemon for interacting with Paradox EVO48/92/192 security panel 
 This daemon is made with the purpose for interaction with the Home Assistant and complies with it's defaul MQTT Alarm Panel interface.
 
 # Version history
+## v0.11
+The daemon exits with an error when the PRT3 cannot be opened or gets disconnected (unplugged, hang-up, read errors). Before, a missing device ended the daemon with success, and a disconnect left it looping on read errors. A service manager (the systemd unit restarts it after 10 s) brings it back once the device is there again.
+
+Debian packages (arm64/armhf/amd64) with a systemd service, see "Running as a systemd service".
+
 ## v0.10
 Fixed partial buffered reading (null characters were getting in a way).
 
@@ -83,7 +88,76 @@ To find your PRT3's path list `/dev/serial/by-id`.
 ## Use the paraevo.yaml
 Check the contents of included `paraevo.yaml` file. It provides an example of above switches changed to YAML format. Python script parses that YAML and generates appropriate command to execute, then executes it.
 
-**NOTE**: Python script has hardcoded paths, these are expected to be present in Production running Docker image. Change according to your will.
+The script looks for the config at `/etc/paraevo/paraevo.yaml`, then `/etc/paraevo.yaml` (or takes a path as its first argument), and for the binary at `/usr/bin/paraevo`, then `/opt/paraevo/paraevo` (or `binary_path` from the YAML). Add `--dry-run` to print the resulting command without running it. The script `exec`s the daemon, so the daemon replaces the Python process.
+
+# Running as a systemd service (.deb package)
+
+## Building the packages
+`./build-deb.sh` builds the `.deb` files in Docker (Debian Trixie, see `docker/Dockerfile.deb`), cross compiling where needed, and puts them in `dist/`:
+
+```bash
+./build-deb.sh                # dist/paraevo_<ver>_arm64.deb and dist/paraevo_<ver>_amd64.deb
+./build-deb.sh armhf          # 32-bit Raspberry Pi OS (ARMv7: Pi 2 and newer)
+```
+
+Use `arm64` for 64-bit Raspberry Pi OS Trixie (the default on Pi 3/4/5), `amd64` for x86-64 PCs/servers.
+
+## Installing
+```bash
+sudo apt install ./paraevo_0.11_arm64.deb
+```
+
+The package installs:
+
+| Path | What |
+|---|---|
+| `/usr/bin/paraevo` | the daemon |
+| `/usr/lib/paraevo/start_daemon.py` | YAML launcher used by the service |
+| `/etc/paraevo/paraevo.yaml` | configuration (conffile, `root:paraevo`, mode `0640`) |
+| `/usr/lib/systemd/system/paraevo.service` | systemd unit |
+| `/usr/lib/sysusers.d/paraevo.conf` | creates the `paraevo` system user, member of `dialout` |
+
+The service is installed **disabled**, because the config must be edited first.
+
+## Configuring and starting
+```bash
+ls -l /dev/serial/by-id/                         # find the PRT3 device
+sudo nano /etc/paraevo/paraevo.yaml              # device, mqtt, areas/zones, user_code
+sudo /usr/lib/paraevo/start_daemon.py --dry-run  # check the generated command line
+sudo systemctl enable --now paraevo
+journalctl -u paraevo -f                         # logs
+```
+
+After a config change run `sudo systemctl restart paraevo`. Package upgrades restart an enabled service automatically.
+
+Under systemd, `daemon` and `log_file` in the YAML are ignored: the process stays in the foreground and logs go to the journal. The service restarts 10 s after any exit, without a limit, so it recovers when the PRT3 is plugged in late or the daemon fails. It runs as the unprivileged `paraevo` user with a sandbox (read-only system, no home access, device access limited to `ttyUSB`/`ttyACM`).
+
+To change unit settings, use a drop-in rather than editing the packaged file:
+```bash
+sudo systemctl edit paraevo
+```
+
+For example, to stop the service when the PRT3 is unplugged and start it again when it is plugged back in (the device name is escaped with `systemd-escape -p --suffix=device /dev/serial/by-id/...`):
+```ini
+[Unit]
+BindsTo=dev-serial-by\x2did-usb\x2dPARADOX_PARADOX_APR\x2dPRT3_XXXXXXXX\x2dif00\x2dport0.device
+After=dev-serial-by\x2did-usb\x2dPARADOX_PARADOX_APR\x2dPRT3_XXXXXXXX\x2dif00\x2dport0.device
+
+[Install]
+WantedBy=dev-serial-by\x2did-usb\x2dPARADOX_PARADOX_APR\x2dPRT3_XXXXXXXX\x2dif00\x2dport0.device
+```
+Then run `sudo systemctl reenable paraevo` so the new `WantedBy` takes effect.
+
+**NOTE**: the MQTT password and user code are passed to the daemon as command line arguments, so local users can see them with `ps`.
+
+## Installing without a package
+```bash
+make BUILD=RELEASE
+sudo make install                   # same layout as the package
+sudo systemd-sysusers paraevo.conf  # create the paraevo user
+sudo chgrp paraevo /etc/paraevo/paraevo.yaml
+sudo systemctl daemon-reload
+```
 
 # Configuration of PRT3
 Module should be configured to 57600 baud and ASCII mode.

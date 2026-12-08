@@ -21,6 +21,7 @@
  *  GNU General Public License for more details.
  */
 #include <stdlib.h>
+#include <errno.h>
 #include <stdio.h>
 #include <sys/types.h>
 #include <sys/stat.h>
@@ -45,7 +46,7 @@ pthread_t start_para_serial(char *device, void *context)
     fd = open(device, O_RDWR | O_NOCTTY | O_NDELAY);
 
     if (fd < 0) {
-        log_error("SERIAL: Could not open device handler: %d\n", fd);
+        log_error("SERIAL: Could not open device %s: %s\n", device, strerror(errno));
         return (pthread_t) NULL;
     }
 
@@ -77,11 +78,14 @@ void *serial_thread(void *context)
     void *command_receiver = NULL;
     void *kill_subscriber = NULL;
     void *serial_publisher = NULL;
+    void *exit_status = PARA_SERIAL_EXIT_OK;
+    int empty_reads = 0;
     int rc;
 
     /******* Initialize sockets **********/
     if ((rc = z_start_endpoint(context, &command_receiver, ZMQ_PULL, EPT_SERIAL_WRITE)) != 0) {
         log_error("SERIAL: cannot start command receiver: %d, exiting.\n", rc);
+        exit_status = PARA_SERIAL_EXIT_FAILURE;
         goto EXIT_SERIAL_THREAD;
     }
 
@@ -90,11 +94,13 @@ void *serial_thread(void *context)
 
     if ((rc = z_connect_endpoint(context, &serial_publisher, ZMQ_PUSH, EPT_SERIAL_READ)) != 0) {
         log_error("SERIAL: cannot start serial publisher: %d, exiting.\n", rc);
+        exit_status = PARA_SERIAL_EXIT_FAILURE;
         goto EXIT_SERIAL_THREAD;
     }
     
     if ((rc = z_connect_endpoint(context, &kill_subscriber, ZMQ_SUB, EPT_KILL)) != 0) {
         log_error("SERIAL: cannot subscribe to kill endpoint: %d, exiting.\n", rc);
+        exit_status = PARA_SERIAL_EXIT_FAILURE;
         goto EXIT_SERIAL_THREAD;
     }//*/
 
@@ -124,6 +130,13 @@ void *serial_thread(void *context)
             z_drop_message(kill_subscriber);
             log_info("SERIAL: received KILL, exitting\n");
             break;
+        } else if (items[1].revents & ZMQ_POLLERR) {
+            // POLLERR/POLLHUP: the device was unplugged or hung up. It will
+            // not come back on this descriptor, so stop the daemon and let
+            // the service manager restart it.
+            log_error("SERIAL: device error or hang-up (PRT3 disconnected?), exiting.\n");
+            exit_status = PARA_SERIAL_EXIT_FAILURE;
+            break;
         } else if (items[1].revents & ZMQ_POLLIN) {
             // Bytes in serial to read?
             // ssize_t br = read(fd, &serial_input[input_pos], 1);
@@ -132,6 +145,8 @@ void *serial_thread(void *context)
             log_debug("SERIAL: buffer %ld [%s]\n", br, buffer);
 
             if (br > 0) {
+                empty_reads = 0;
+
                 for (int i = 0; i < br; i++) {
                     if (buffer[i] == PARA_SERIAL_EOL) {
                         // Found delimiter
@@ -190,9 +205,17 @@ void *serial_thread(void *context)
 
                 memset(buffer, 0, PARA_SERIAL_BUFF_LEN);
             } else if (br == 0) {
+                // A readable device that keeps returning no data has hung up.
+                if (++empty_reads >= PARA_SERIAL_MAX_EMPTY_READS) {
+                    log_error("SERIAL: device keeps returning no data (PRT3 disconnected?), exiting.\n");
+                    exit_status = PARA_SERIAL_EXIT_FAILURE;
+                    break;
+                }
                 log_verbose("SERIAL: nothing read!\n");
-            } else {
-                log_error("SERIAL: error reading from device %ld.\n", br);
+            } else if (errno != EAGAIN && errno != EINTR) {
+                log_error("SERIAL: error reading from device: %s, exiting.\n", strerror(errno));
+                exit_status = PARA_SERIAL_EXIT_FAILURE;
+                break;
             }
         } else if (items[2].revents & ZMQ_POLLIN) {
             // log_info("SERIAL: receiving command to send to EVO...\n");
@@ -242,6 +265,6 @@ EXIT_SERIAL_THREAD:
     }
 
     close(fd);
-    
-    return NULL;
+
+    return exit_status;
 }
